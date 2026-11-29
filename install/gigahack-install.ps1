@@ -49,7 +49,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Version      = '2.3.0'
+$Version      = '2.3.1'
 $BeginMark    = "// >>> GigaHack $Version BEGIN - installed automatically; edit at your own risk"
 $AnyBegin     = '// >>> GigaHack'
 $EndMark      = '// <<< GigaHack END'

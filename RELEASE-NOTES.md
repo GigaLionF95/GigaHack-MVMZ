@@ -1,4 +1,4 @@
-# GigaHack MV/MZ 2.3.0
+# GigaHack MV/MZ 2.3.1
 
 A mod menu for **any RPG Maker MV or MZ game**.
 
@@ -55,6 +55,28 @@ question is answered it reads and writes only beside the game, so an existing
 `settings.json` in the application-data folder is not lost but is not read
 either — answer *use the shared folder* and it is picked up again exactly as it
 was. Nothing is moved or deleted on either answer.
+
+## What 2.3.1 fixes
+
+**A game whose own plugin uses what a sound call returns no longer crashes.**
+GigaHack records the music and sound effects a game plays by wrapping
+`AudioManager.playSe`, `playBgm`, `playBgs` and `playMe`. Those wrappers called
+the game's function and threw away what it returned. The engine's own versions
+return nothing, so every test passed — but Cursed Armor 2 (MV 1.6.1) keeps the
+sound buffer its `playSe` returns to bend the pitch afterwards, received
+`undefined`, and stopped on `Cannot read properties of undefined (reading
+'_sourceNode')`. The wrappers also passed on only the first one or two
+arguments, cutting off parameters a plugin had added.
+
+A full pass over every place GigaHack calls a method it wrapped — 114 of them —
+found the same fault in six more: the enemy bars in battle, the map's refresh
+counter, the event overlay on the map and turbo text. God mode's HP clamp and
+the Screen tab's holds passed on fewer arguments than they received. Every
+wrapper now returns what the game's method returned and passes every argument
+through, and `gigahack-test/checks/regress-wrappers.js` reads the source of
+every module and fails the build if one ever stops doing so.
+
+Upgrading from 2.3.0 replaces the module files and nothing else.
 
 ## What 2.3.0 adds
 
@@ -375,9 +397,9 @@ instead of pretending it worked.
 
 | Suite | Checks |
 |---|---|
-| Stock MZ 1.9 | 1343 |
-| Stock MV 1.6 | 1357 |
-| MV with a modelled third-party plugin stack | 1386 |
+| Stock MZ 1.9 | 1346 |
+| Stock MV 1.6 | 1360 |
+| MV with a modelled third-party plugin stack | 1389 |
 | Installer, against nine `plugins.js` shapes, plus the game list | 176 |
 | Build lint over all 37 files | — |
 
