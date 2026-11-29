@@ -457,6 +457,94 @@ fi
 
 echo
 #-----------------------------------------------------------------------------
+# Choosing the games. Discovery used to install into every game it found with
+# no question asked; now it lists them and the player ticks. --pick forces the
+# question without a terminal, so the answers can be piped in here.
+echo "-- choosing which games (--pick)"
+PB="$BED/pick"
+rm -rf "$PB"; mkdir -p "$PB"
+mkgame "$PB/a-one" MV 'var $plugins = [];
+'
+mkgame "$PB/b-two" MZ 'var $plugins = [];
+'
+mkgame "$PB/c-three" MZ 'var $plugins = [];
+'
+mkgame "$PB/d-none" X 'var $plugins = [];
+'
+rm -f "$PB/d-none/js/rpg_core.js"
+printf '{"gameTitle":"%s","locale":"ja_JP"}' 'ルナと色欲の孤島' > "$PB/b-two/data/System.json"
+has_gh() { grep -q '// >>> GigaHack' "$1/js/plugins.js" 2>/dev/null && echo 1 || echo 0; }
+
+out=$(printf '2\n\n' | "$INSTALLER" --pick "$PB" 2>&1); rc=$?
+check "$([ $rc -eq 0 ] && [ "$(has_gh "$PB/a-one")$(has_gh "$PB/b-two")$(has_gh "$PB/c-three")" = 101 ] && echo 1 || echo 0)" \
+	"untick game 2, Enter: games 1 and 3 get it and game 2 does not" "rc=$rc; $out"
+check "$(echo "$out" | grep -q 'ルナと色欲の孤島' && echo 1 || echo 0)" "the list names a game by its gameTitle, in any script" "$out"
+check "$(echo "$out" | grep -q '\[-\].*not an MV or MZ' && echo 1 || echo 0)" "a folder with no engine is listed but cannot be ticked, with the reason" "$out"
+
+out=$(printf '\n' | "$INSTALLER" --pick "$PB" 2>&1)
+check "$(echo "$out" | grep -q '\[ \].*up to date' && echo "$out" | grep -q '\[x\].*not installed' && echo 1 || echo 0)" \
+	"on the next run, games already up to date start unticked and the rest ticked" "$out"
+check "$([ "$(has_gh "$PB/b-two")" = 1 ] && echo 1 || echo 0)" "...and Enter installs the ticked one" "$out"
+
+cp "$PB/a-one/js/plugins.js" "$BED/pick-before.js"
+out=$(printf -- '-\n+1 -2\nx 9 4\nq\n' | "$INSTALLER" --pick "$PB" 2>&1); rc=$?
+check "$(echo "$out" | grep -q 'not understood: x 9' && echo "$out" | grep -q 'cannot be ticked: 4' && echo 1 || echo 0)" \
+	"an answer it cannot use is named, and a locked row says it is locked" "$out"
+check "$([ $rc -eq 0 ] && cmp -s "$BED/pick-before.js" "$PB/a-one/js/plugins.js" && echo "$out" | grep -q 'Nothing was changed' && echo 1 || echo 0)" \
+	"q quits with nothing changed" "rc=$rc"
+
+out=$("$INSTALLER" --pick "$PB" </dev/null 2>&1); rc=$?
+check "$([ $rc -eq 0 ] && echo "$out" | grep -q 'No answer' && echo 1 || echo 0)" "closed input is a cancel, not a yes" "$out"
+
+out=$(printf -- '-\n+2-3\n\n' | "$INSTALLER" --uninstall --pick "$PB" 2>&1); rc=$?
+check "$([ $rc -eq 0 ] && [ "$(has_gh "$PB/a-one")$(has_gh "$PB/b-two")$(has_gh "$PB/c-three")" = 100 ] && echo 1 || echo 0)" \
+	"uninstall asks too: '-' then '+2-3' removes it from games 2 and 3 only" "rc=$rc; $out"
+check "$(printf '\n' | "$INSTALLER" --uninstall --pick "$PB" 2>&1 | grep -q '\[-\].*not installed here' && echo 1 || echo 0)" \
+	"a game without GigaHack cannot be ticked for removal"
+
+# Where the games are: asked first when no folder is named, so the installer
+# can be started anywhere and pointed at the game. Run from a folder with no
+# game near it, so "next to the installer" finds nothing.
+echo "-- asking where the games are"
+FB="$BED/fold"
+rm -rf "$FB"; mkdir -p "$FB/nowhere/here" "$FB/lib/[RJ9] Deep Game/Deep Game v1.2" "$FB/emptydir"
+mkgame "$FB/lib/[RJ9] Deep Game/Deep Game v1.2" MZ 'var $plugins = [];
+'
+mkgame "$FB/lib/Flat Game" MV 'var $plugins = [];
+'
+out=$(cd "$FB/nowhere/here" && printf '%s\n%s\n%s\n-1\n\n' "/no/such/folder" "$FB/emptydir" "$FB/lib" | "$INSTALLER" --pick 2>&1); rc=$?
+check "$(echo "$out" | grep -q 'There is no folder at: /no/such/folder' && echo "$out" | grep -q 'No RPG Maker MV/MZ game in' && echo 1 || echo 0)" \
+	"a missing folder and a folder with no game are both said, and the question comes back" "$out"
+check "$(echo "$out" | grep -q 'Found 2 RPG Maker game' && echo 1 || echo 0)" \
+	"a folder of games is searched two levels down (Title/Title v1.2/)" "$out"
+check "$([ $rc -eq 0 ] && [ "$(has_gh "$FB/lib/Flat Game")$(has_gh "$FB/lib/[RJ9] Deep Game/Deep Game v1.2")" = 01 ] && echo 1 || echo 0)" \
+	"...then the same list, sorted by path: untick game 1, Enter, and only game 2 gets it" "rc=$rc; $out"
+
+# A folder dragged into Terminal arrives backslash-escaped with a trailing
+# space; other tools quote it. Both must land on the same folder.
+DRAG="$(printf '%s' "$FB/lib/[RJ9] Deep Game" | sed 's/[][ ]/\\&/g') "
+out=$(cd "$FB/nowhere/here" && printf '%s\n\n' "$DRAG" | "$INSTALLER" --pick 2>&1); rc=$?
+check "$([ $rc -eq 0 ] && [ "$(has_gh "$FB/lib/[RJ9] Deep Game/Deep Game v1.2")" = 1 ] && echo 1 || echo 0)" \
+	"a folder dragged into Terminal (escaped, trailing space) is understood" "$DRAG | $out"
+out=$(cd "$FB/nowhere/here" && printf '"%s"\nq\n' "$FB/lib/Flat Game" | "$INSTALLER" --pick 2>&1)
+check "$(echo "$out" | grep -q 'Flat Game' && echo "$out" | grep -q 'Found 1 RPG Maker game' && echo 1 || echo 0)" \
+	"a quoted path is understood too" "$out"
+out=$(cd "$FB/nowhere/here" && printf '\nq\n' | "$INSTALLER" --pick 2>&1); rc=$?
+check "$([ $rc -eq 0 ] && echo "$out" | grep -q 'No game was found next to this installer, so a folder is needed' && echo 1 || echo 0)" \
+	"Enter with no game next to the installer asks again instead of guessing" "$out"
+out=$(cd "$PB" && printf '\n\n' | "$INSTALLER" --dry-run --pick 2>&1)
+check "$(echo "$out" | grep -q 'Enter on its own: use the' && echo "$out" | grep -q 'dryrun: ' && echo 1 || echo 0)" \
+	"Enter on its own uses the games found next to the installer" "$out"
+
+out=$(cd "$PB" && "$INSTALLER" --dry-run 2>&1)
+check "$(echo "$out" | grep -q 'No terminal to ask in' && echo 1 || echo 0)" \
+	"with no terminal and no folder, every game found is used, and the output says so" "$out"
+out=$("$INSTALLER" --help 2>&1)
+check "$(echo "$out" | grep -q -- '--pick' && ! echo "$out" | grep -q '^set -eu' && echo 1 || echo 0)" \
+	"--help documents the choice and stops at the end of the header" "$(echo "$out" | tail -3)"
+
+echo
+#-----------------------------------------------------------------------------
 # Every check above passed on GNU awk and every one of them failed on macOS,
 # because the installer passed a 28-line block through `awk -v` — which BSD
 # awk, the awk macOS ships, rejects outright with "newline in string ... at
@@ -478,6 +566,13 @@ PS=""
 for cand in pwsh powershell pwsh-preview; do
 	command -v "$cand" >/dev/null 2>&1 && { PS="$cand"; break; }
 done
+
+# Windows PowerShell 5.1 — what the .bat launches — reads a script with no BOM
+# as the ANSI code page, where the bytes of an em dash include 0x94, a double
+# quote to its parser. Inside a double-quoted string that ends the string. ASCII
+# only, checked here because it needs no PowerShell to check.
+check "$(perl -ne 'exit 1 if /[^\x00-\x7F]/' "$PS_INSTALLER" && echo 1 || echo 0)" \
+	"ps: the script is pure ASCII, so Windows PowerShell 5.1 reads it as written"
 
 if [ -z "$PS" ]; then
 	printf '  SKIP  no PowerShell on this machine, so gigahack-install.ps1 was not run.\n'
@@ -531,6 +626,44 @@ else
 	      "ps: a path with brackets installs" "$out"
 	"$PS" -NoProfile -File "$PSBED/gigahack-install.ps1" -Path "$PSBR" -Uninstall >/dev/null 2>&1
 	check "$([ "$(count_gh "$PSBR/js/plugins.js")" = 0 ] && echo 1 || echo 0)" "ps: ...and uninstalls"
+
+	# Choosing the games, the same answers as the shell installer's picker.
+	# Input is piped, so the script reads it through [Console]::In.
+	PPB="$BED/pspick"
+	rm -rf "$PPB"; mkdir -p "$PPB"
+	mkgame "$PPB/a-one" MV 'var $plugins = [];
+'
+	mkgame "$PPB/b-two" MZ 'var $plugins = [];
+'
+	mkgame "$PPB/c-three" MZ 'var $plugins = [];
+'
+	printf '{"gameTitle":"%s"}' 'ルナと色欲の孤島' > "$PPB/b-two/data/System.json"
+	ps_has() { grep -q '// >>> GigaHack' "$1/js/plugins.js" 2>/dev/null && echo 1 || echo 0; }
+	out="$(printf '2\n\n' | "$PS" -NoProfile -File "$PSBED/gigahack-install.ps1" -Pick -Path "$PPB" 2>&1)"; rc=$?
+	check "$([ $rc -eq 0 ] && [ "$(ps_has "$PPB/a-one")$(ps_has "$PPB/b-two")$(ps_has "$PPB/c-three")" = 101 ] && echo 1 || echo 0)" \
+	      "ps: untick game 2, Enter: games 1 and 3 get it and game 2 does not" "rc=$rc; $out"
+	check "$(echo "$out" | grep -q 'ルナと色欲の孤島' && echo 1 || echo 0)" "ps: the list names a game by its gameTitle" "$out"
+	out="$(printf 'x 9\nq\n' | "$PS" -NoProfile -File "$PSBED/gigahack-install.ps1" -Pick -Path "$PPB" 2>&1)"; rc=$?
+	check "$([ $rc -eq 0 ] && echo "$out" | grep -q 'not understood: x 9' && echo "$out" | grep -q 'Nothing was changed' && echo 1 || echo 0)" \
+	      "ps: an answer it cannot use is named, and q changes nothing" "$out"
+	out="$(printf -- '-\n+2-3\n\n' | "$PS" -NoProfile -File "$PSBED/gigahack-install.ps1" -Uninstall -Pick -Path "$PPB" 2>&1)"; rc=$?
+	check "$([ $rc -eq 0 ] && [ "$(ps_has "$PPB/a-one")$(ps_has "$PPB/c-three")" = 10 ] && echo 1 || echo 0)" \
+	      "ps: uninstall asks too, and removes it only where ticked" "rc=$rc; $out"
+	out="$("$PS" -NoProfile -File "$PSBED/gigahack-install.ps1" -Pick -Path "$PPB" </dev/null 2>&1)"; rc=$?
+	check "$([ $rc -eq 0 ] && echo "$out" | grep -q 'No answer' && echo 1 || echo 0)" "ps: closed input is a cancel, not a yes" "$out"
+
+	# Where the games are, asked first when -Path is not given.
+	PFB="$BED/psfold"
+	rm -rf "$PFB"; mkdir -p "$PFB/nowhere" "$PFB/lib/[RJ9] Deep Game/Deep Game v1.2"
+	mkgame "$PFB/lib/[RJ9] Deep Game/Deep Game v1.2" MZ 'var $plugins = [];
+'
+	mkgame "$PFB/lib/Flat Game" MV 'var $plugins = [];
+'
+	out="$(cd "$PFB/nowhere" && printf '%s\n"%s"\n-1\n\n' "/no/such/folder" "$PFB/lib" | "$PS" -NoProfile -File "$PSBED/gigahack-install.ps1" -Pick 2>&1)"; rc=$?
+	check "$(echo "$out" | grep -q 'There is no folder at' && echo "$out" | grep -q 'Found 2 RPG Maker game' && echo 1 || echo 0)" \
+	      "ps: asks where the games are, says what is wrong, and searches two levels down" "$out"
+	check "$([ $rc -eq 0 ] && [ "$(ps_has "$PFB/lib/Flat Game")$(ps_has "$PFB/lib/[RJ9] Deep Game/Deep Game v1.2")" = 01 ] && echo 1 || echo 0)" \
+	      "ps: ...then the same sorted list as the shell installer: untick 1, only game 2 gets it" "rc=$rc; $out"
 
 	# The defect that reached a user: an installer copied INTO a game folder
 	# adopted the GAME's own js/plugins as its payload and began backing up

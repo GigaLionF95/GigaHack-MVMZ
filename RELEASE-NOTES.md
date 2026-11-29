@@ -1,4 +1,4 @@
-# GigaHack MV/MZ 2.2.1
+# GigaHack MV/MZ 2.3.0
 
 A mod menu for **any RPG Maker MV or MZ game**.
 
@@ -25,10 +25,11 @@ inside it:
 | Windows | double-click `gigahack-install.bat` |
 | Linux | `./gigahack-install.sh` |
 
-With no arguments it finds every MV/MZ game under the current folder and its
-parent. To be explicit, pass the path to the folder holding `index.html` — on
-macOS that is usually inside the app bundle, at
-`YourGame.app/Contents/Resources/app.nw`.
+It asks where your games are — type the folder's path or drag the folder into
+the window; Enter on its own uses the games next to the installer — then lists
+every game it found there and lets you tick the ones to install into. To skip
+the questions, pass the path to the folder holding `index.html` — on macOS that
+is usually inside the app bundle, at `YourGame.app/Contents/Resources/app.nw`.
 
 It writes exactly three things and nothing else:
 
@@ -54,6 +55,40 @@ question is answered it reads and writes only beside the game, so an existing
 `settings.json` in the application-data folder is not lost but is not read
 either — answer *use the shared folder* and it is picked up again exactly as it
 was. Nothing is moved or deleted on either answer.
+
+## What 2.3.0 adds
+
+**The installer asks where your games are, and which of them to use.** Up to
+2.2.1 it looked in the folder it was unpacked into and the one above, and
+installed into every game it found there without a question. Now, started with
+no arguments:
+
+- it asks for a folder: type the path of a game, or of a folder holding
+  several, or drag the folder into the window. Enter on its own uses the games
+  found next to the installer, as before;
+- it searches two levels down, so `Games/Title/Title v1.2/` is found;
+- it lists every game with its title (from `data/System.json`, in any script),
+  its engine and the GigaHack version already in it, and you tick the ones you
+  mean: `2`, `1 3` or `2-4` to switch games on and off, `+2` / `-2` to turn one
+  on or off, `+` / `-` for all of them, Enter to go ahead, `q` to quit with
+  nothing changed;
+- games already on this version start unticked, and a folder that is not an MV
+  or MZ game, or that cannot be written to, is listed with the reason and
+  cannot be ticked;
+- `--uninstall` asks the same way, offering only games that have GigaHack.
+
+A folder on the command line still skips the questions, and `--all` (`-All`
+on Windows) uses every game found without asking; with no terminal to ask in,
+the old behaviour stands. The list is sorted by path on both installers, so the
+same game has the same number on macOS, Linux and Windows.
+
+The Windows installer is now plain ASCII. Windows PowerShell 5.1 reads a script
+without a byte-order mark as the ANSI code page, where an em dash turned into
+`â€”` on screen. `--help` also stopped printing the first line of code after
+the header.
+
+Upgrading from 2.2.x replaces the module files and nothing else; the mod
+itself is unchanged apart from its version.
 
 ## What 2.2.1 fixes
 
@@ -343,7 +378,7 @@ instead of pretending it worked.
 | Stock MZ 1.9 | 1343 |
 | Stock MV 1.6 | 1357 |
 | MV with a modelled third-party plugin stack | 1386 |
-| Installer, against nine `plugins.js` shapes | 133 |
+| Installer, against nine `plugins.js` shapes, plus the game list | 176 |
 | Build lint over all 37 files | — |
 
 The harness stubs are copied from the shipped engine source and annotated with

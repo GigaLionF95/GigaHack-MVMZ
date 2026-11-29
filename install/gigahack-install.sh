@@ -7,12 +7,24 @@
 #   ./gigahack-install.sh --uninstall [folder]  remove cleanly
 #   ./gigahack-install.sh --verify [folder]     check without changing anything
 #   ./gigahack-install.sh --dry-run [folder]    show what would change
+#   ./gigahack-install.sh --all                 every game found, without asking
+#   ./gigahack-install.sh --pick [folder]       ask which games, even with a folder
 #
-# With no folder, every RPG Maker MV/MZ game under the current directory and
-# its parent is offered. Discovery, not a hardcoded list: a hardcoded list is
-# wrong the moment a copy of the game exists that is not on it, and the
-# failure has no symptom — the installer reports success for the folders it
-# knows about while the copy actually being played keeps whatever it had.
+# With no folder it asks where the games are — type a path, or drag the folder
+# into the terminal window; Enter on its own uses the games found next to the
+# installer. It then lists each game with what is installed in it, and asks
+# which ones to install into:
+#
+#   2  1 3  2-4   switch those games on or off
+#   +2  -2        turn game 2 on / off
+#   +  -          turn every game on / off
+#   Enter         go ahead with the ticked games      q   quit, change nothing
+#
+# Discovery, not a hardcoded list: a hardcoded list is wrong the moment a copy
+# of the game exists that is not on it, and the failure has no symptom — the
+# installer reports success for the folders it knows about while the copy
+# actually being played keeps whatever it had. With no terminal to ask in
+# (a pipe, a script) every game found is used, as --all does.
 #
 # WHAT THIS TOUCHES
 #   <root>/js/plugins/GigaHack_*.js   copied in (new files, ours)
@@ -29,7 +41,7 @@
 #=============================================================================
 set -eu
 
-VERSION="2.2.1"
+VERSION="2.3.0"
 BEGIN_MARK="// >>> GigaHack ${VERSION} BEGIN — installed automatically; edit at your own risk"
 END_MARK="// <<< GigaHack END"
 ANY_BEGIN="// >>> GigaHack"
@@ -132,14 +144,19 @@ fi
 
 MODE=install
 TARGETS=""
+PICK=auto       # auto: ask when the games were discovered and a terminal is attached
 
 for arg in "$@"; do
 	case "$arg" in
 		--uninstall) MODE=uninstall ;;
 		--verify)    MODE=verify ;;
 		--dry-run)   MODE=dryrun ;;
+		--all|--yes|-y) PICK=no ;;
+		--pick)      PICK=yes ;;
 		--help|-h)
-			sed -n '3,30p' "$0" | sed 's|^# \{0,1\}||'
+			# The header comment, up to the banner that closes it — not a line
+			# count, which printed the first line of code after it.
+			awk 'NR >= 3 { if (/^#====/) exit; sub(/^# ?/, ""); print }' "$0"
 			exit 0 ;;
 		-*)
 			echo "error: unknown option $arg" >&2; exit 1 ;;
@@ -185,11 +202,15 @@ game_root_p() {
 
 discover() {
 	base="$1"
-	# Plain layout, www/ deploy, and macOS .app bundles, to a sane depth.
+	# Plain layout, www/ deploy, and macOS .app bundles, to a sane depth. Two
+	# levels down as well, because "Games/Title/Title v1.2/" is how a game
+	# unpacked into a folder of its own usually looks.
 	for cand in \
 		"$base" \
 		"$base"/* \
+		"$base"/*/* \
 		"$base"/*/www \
+		"$base"/*/*/www \
 		"$base"/www \
 		"$base"/*.app/Contents/Resources/app.nw \
 		"$base"/*/*.app/Contents/Resources/app.nw \
@@ -200,6 +221,249 @@ discover() {
 		if game_root_p "$cand"; then
 			( cd "$cand" && pwd )
 		fi
+	done | LC_ALL=C sort -u
+	# Sorted by path, byte order: the same folders get the same numbers in the
+	# list on every machine, and in the Windows installer, which sorts the same.
+}
+
+#-----------------------------------------------------------------------------
+# Choosing the games
+#
+# Discovery finds every game under two folders, and that is rarely the same
+# thing as every game somebody wants a mod menu in. So the list is shown with
+# what each one is and what is in it, and the player ticks the ones they mean.
+#
+# POSIX sh has no arrays, so each game's fields live in numbered variables
+# (root_1, sel_1, ...) set through eval. Every eval assigns the VALUE of an
+# ordinary variable — `eval "root_$n=\$r"` — so a path with spaces, quotes or
+# brackets is never re-parsed as shell.
+#-----------------------------------------------------------------------------
+
+# The name a player knows the game by: gameTitle from data/System.json, else
+# the folder — and for a www/ deploy or a macOS bundle, the folder that names
+# it rather than "www" or "app.nw". C locale so a title in any script passes
+# through byte for byte instead of stopping sed at the first multibyte char.
+title_of() {
+	gt=""
+	if [ -f "$1/data/System.json" ]; then
+		gt="$(LC_ALL=C sed -n 's/.*"gameTitle"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1/data/System.json" 2>/dev/null | head -n 1)" || gt=""
+	fi
+	if [ -z "$gt" ]; then
+		gd="$1"
+		case "$gd" in */www) gd="${gd%/www}" ;; esac
+		case "$gd" in */Contents/Resources/app.nw) gd="${gd%/Contents/Resources/app.nw}" ;; esac
+		gt="$(basename "$gd")"; gt="${gt%.app}"
+	fi
+	printf '%s' "$gt"
+}
+
+# The GigaHack version installed in a game, read off its marker; empty when
+# there is none, "?" for a block whose marker carries no version.
+installed_of() {
+	grep -q "$ANY_BEGIN" "$1/js/plugins.js" 2>/dev/null || return 0
+	gv="$(LC_ALL=C sed -n 's|.*// >>> GigaHack \([0-9][0-9A-Za-z.-]*\) BEGIN.*|\1|p' "$1/js/plugins.js" 2>/dev/null | head -n 1)" || gv=""
+	printf '%s' "${gv:-?}"
+}
+
+pick_init() {
+	PICK_N=0
+	pk_ifs="$IFS"; IFS='
+'
+	set -f
+	for r in $roots; do
+		set +f
+		[ -n "$r" ] || continue
+		PICK_N=$((PICK_N + 1))
+		e="$(engine_of "$r")"; v="$(installed_of "$r")"; tt="$(title_of "$r")"
+		can=1; on=1
+		if [ "$e" = unknown ]; then
+			can=0; nt="not an MV or MZ game (no rpg_core.js or rmmz_core.js)"
+		elif [ "$MODE" = uninstall ]; then
+			if [ -z "$v" ]; then can=0; nt="GigaHack is not installed here"
+			else nt="GigaHack $v installed"; fi
+		elif [ ! -w "$r/js/plugins.js" ] || [ ! -w "$r/js/plugins" ]; then
+			can=0; nt="js/ is not writable — run with the rights that installed the game"
+		elif [ -z "$v" ]; then
+			nt="not installed"
+		elif [ "$v" = "$VERSION" ]; then
+			on=0; nt="GigaHack $v installed, up to date"
+		else
+			nt="GigaHack $v installed — updates to $VERSION"
+		fi
+		[ "$can" = 1 ] || on=0
+		eval "root_$PICK_N=\$r; eng_$PICK_N=\$e; title_$PICK_N=\$tt; note_$PICK_N=\$nt; can_$PICK_N=\$can; sel_$PICK_N=\$on"
+	done
+	set +f
+	IFS="$pk_ifs"
+}
+
+pick_show() {
+	say ""
+	i=1
+	while [ "$i" -le "$PICK_N" ]; do
+		eval "c=\$can_$i; s=\$sel_$i; e=\$eng_$i; tt=\$title_$i; nt=\$note_$i; r=\$root_$i"
+		if [ "$c" != 1 ]; then box="[-]"; elif [ "$s" = 1 ]; then box="[x]"; else box="[ ]"; fi
+		printf '  %s %2d  %s  [%s]  %s\n' "$box" "$i" "$tt" "$e" "$nt"
+		printf '            %s\n' "$r"
+		i=$((i + 1))
+	done
+	say ""
+}
+
+pick_all() {
+	i=1
+	while [ "$i" -le "$PICK_N" ]; do
+		eval "c=\$can_$i"
+		[ "$c" = 1 ] && eval "sel_$i=\$1"
+		i=$((i + 1))
+	done
+	return 0
+}
+
+# One token of an answer. Returns 1 when it is not understood.
+pick_apply() {
+	tok="$1"; op=t
+	case "$tok" in
+		+|a|A|all|'*') pick_all 1; return 0 ;;
+		-|n|N|none)    pick_all 0; return 0 ;;
+		+*) op=1; tok="${tok#+}" ;;
+		-*) op=0; tok="${tok#-}" ;;
+	esac
+	case "$tok" in
+		*-*) lo="${tok%%-*}"; hi="${tok#*-}" ;;
+		*)   lo="$tok"; hi="$tok" ;;
+	esac
+	case "$lo" in ''|*[!0-9]*) return 1 ;; esac
+	case "$hi" in ''|*[!0-9]*) return 1 ;; esac
+	if [ "$lo" -gt "$hi" ]; then x="$lo"; lo="$hi"; hi="$x"; fi
+	if [ "$lo" -lt 1 ] || [ "$hi" -gt "$PICK_N" ]; then return 1; fi
+	j="$lo"
+	while [ "$j" -le "$hi" ]; do
+		eval "c=\$can_$j; s=\$sel_$j"
+		if [ "$c" = 1 ]; then
+			case "$op" in
+				t) if [ "$s" = 1 ]; then s=0; else s=1; fi ;;
+				*) s="$op" ;;
+			esac
+			eval "sel_$j=\$s"
+		else
+			PICK_LOCKED="$PICK_LOCKED $j"
+		fi
+		j=$((j + 1))
+	done
+	return 0
+}
+
+pick_roots() {
+	pick_init
+	case "$MODE" in
+		uninstall) verb="remove GigaHack from" ;;
+		dryrun)    verb="show what would change in" ;;
+		*)         verb="install into" ;;
+	esac
+	say "Found $PICK_N RPG Maker game(s):"
+	while :; do
+		pick_show
+		say "Type numbers to tick or untick games (2, 1 3, 2-4), +2 / -2 to turn one"
+		say "on / off, + / - for all of them."
+		say "Enter: $verb the ticked games.   q: quit without changing anything."
+		printf '> '
+		if ! IFS= read -r ans; then
+			say ""; say "No answer — nothing was changed."
+			exit 0
+		fi
+		ans="$(printf '%s' "$ans" | tr ',\t' '  ')"
+		trimmed="$(printf '%s' "$ans" | tr -d ' ')"
+		[ -n "$trimmed" ] || break
+		case "$trimmed" in q|Q|quit|exit) say "Nothing was changed."; exit 0 ;; esac
+		PICK_LOCKED=""; unknown=""
+		set -f
+		for tok in $ans; do
+			pick_apply "$tok" || unknown="$unknown $tok"
+		done
+		set +f
+		[ -z "$unknown" ] || say "  not understood:$unknown"
+		[ -z "$PICK_LOCKED" ] || say "  cannot be ticked:$PICK_LOCKED — the reason is beside it"
+	done
+
+	roots=""
+	i=1
+	while [ "$i" -le "$PICK_N" ]; do
+		eval "s=\$sel_$i; r=\$root_$i"
+		if [ "$s" = 1 ]; then roots="$roots
+$r"; fi
+		i=$((i + 1))
+	done
+	roots="$(printf '%s\n' "$roots" | awk 'NF')"
+	if [ -z "$roots" ]; then
+		say "No game ticked — nothing was changed."
+		exit 0
+	fi
+	say ""
+}
+
+# A path as typed — or as a terminal pastes a folder dragged into it: Terminal
+# and iTerm backslash-escape every space and bracket and add a trailing space;
+# other tools wrap the whole path in quotes instead. Both are undone, and a
+# leading ~ is the home folder.
+clean_path() {
+	cp_p="$(printf '%s' "$1" | LC_ALL=C sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+	case "$cp_p" in
+		\'*\') cp_p="${cp_p#\'}"; cp_p="${cp_p%\'}" ;;
+		\"*\") cp_p="${cp_p#\"}"; cp_p="${cp_p%\"}" ;;
+		*)     cp_p="$(printf '%s' "$cp_p" | LC_ALL=C sed 's/\\\(.\)/\1/g')" ;;
+	esac
+	case "$cp_p" in
+		"~")   cp_p="$HOME" ;;
+		"~/"*) cp_p="$HOME/${cp_p#\~/}" ;;
+	esac
+	printf '%s' "$cp_p"
+}
+
+# Where the games are. Asked before which of them, so the installer can be
+# started from anywhere — a double-click in Downloads — and pointed at the game
+# instead of having to be unpacked next to it.
+ask_folder() {
+	near="$(discover ".")
+$(discover "..")"
+	near="$(printf '%s\n' "$near" | awk 'NF && !seen[$0]++')"
+	n_near=0
+	if [ -n "$near" ]; then n_near="$(printf '%s\n' "$near" | grep -c .)"; fi
+	while :; do
+		say "Where is the game? Type the path of its folder — or of a folder holding"
+		say "several games — or drag the folder into this window, then press Enter."
+		if [ "$n_near" -gt 0 ]; then
+			say "Enter on its own: use the $n_near game(s) found next to this installer."
+		fi
+		say "q: quit without changing anything."
+		printf '> '
+		if ! IFS= read -r raw; then
+			say ""; say "No answer — nothing was changed."
+			exit 0
+		fi
+		p="$(clean_path "$raw")"
+		case "$p" in q|Q|quit|exit) say "Nothing was changed."; exit 0 ;; esac
+		if [ -z "$p" ]; then
+			if [ "$n_near" -gt 0 ]; then roots="$near"; return 0; fi
+			say "  No game was found next to this installer, so a folder is needed."
+			say ""
+			continue
+		fi
+		if [ ! -d "$p" ]; then
+			say "  There is no folder at: $p"
+			say ""
+			continue
+		fi
+		if game_root_p "$p"; then
+			roots="$(cd "$p" && pwd)"
+		else
+			roots="$(discover "$p")"
+		fi
+		if [ -n "$roots" ]; then return 0; fi
+		say "  No RPG Maker MV/MZ game in $p, or in the folders inside it."
+		say "  A game folder holds index.html next to js/ (on macOS, inside"
+		say "  YourGame.app/Contents/Resources/app.nw)."
+		say ""
 	done
 }
 
@@ -592,6 +856,19 @@ do_uninstall() {
 say "GigaHack $VERSION installer"
 say ""
 
+# Ask where the games are — and then which of them — when nobody named a
+# folder and there is someone to ask: a terminal, or --pick. Verify changes
+# nothing, so it never asks; a folder on the command line is an answer
+# already; and with no terminal a script or a pipe keeps the old behaviour of
+# using every game found next to the installer, said rather than silent.
+ASK=0
+if [ -z "$TARGETS" ] && [ "$MODE" != verify ]; then
+	case "$PICK" in
+		yes)  ASK=1 ;;
+		auto) if [ -t 0 ]; then ASK=1; fi ;;
+	esac
+fi
+
 roots=""
 if [ -n "$TARGETS" ]; then
 	# Newline-only IFS for this loop. The default splits on spaces too, so a
@@ -626,6 +903,8 @@ $found"
 	done
 	set +f
 	IFS="$SAVED_IFS"
+elif [ "$ASK" = 1 ]; then
+	ask_folder
 else
 	roots="$(discover ".")
 $(discover "..")"
@@ -644,6 +923,16 @@ if [ -z "$roots" ]; then
 	say "On macOS that is usually inside the app bundle:"
 	say "    YourGame.app/Contents/Resources/app.nw"
 	exit 1
+fi
+
+# Which of the games — see ASK above; --pick also asks over named folders.
+if [ "$ASK" = 1 ] || { [ "$PICK" = yes ] && [ "$MODE" != verify ]; }; then
+	pick_roots
+elif [ "$PICK" = auto ] && [ "$MODE" != verify ] && [ -z "$TARGETS" ]; then
+	n_found="$(printf '%s\n' "$roots" | grep -c .)"
+	say "Found $n_found game(s). No terminal to ask in, so all of them are used —"
+	say "pass a folder, or --pick, to choose."
+	say ""
 fi
 
 printf '%s\n' "$roots" | while IFS= read -r r; do :; done   # no-op; keeps sh happy

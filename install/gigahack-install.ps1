@@ -1,19 +1,32 @@
 <#
 =============================================================================
- GigaHack MV/MZ — installer (Windows)
+ GigaHack MV/MZ - installer (Windows)
 -----------------------------------------------------------------------------
  Usage:
    .\gigahack-install.ps1 [-Path <game folder>] [-Uninstall] [-Verify] [-DryRun]
+                          [-All] [-Pick]
 
- With no -Path, every RPG Maker MV/MZ game under the current folder and its
- parent is offered. Discovery, not a hardcoded list: a hardcoded list is wrong
- the moment a copy of the game exists that is not on it, and that failure has
- no symptom — the installer reports success for the folders it knows about
- while the copy actually being played keeps whatever it had.
+ With no -Path it asks where the games are - type a path, or drag the folder
+ into the window; Enter on its own uses the games found next to the installer.
+ It then lists each game with what is installed in it, and asks which ones to
+ install into:
+
+   2  1 3  2-4   switch those games on or off
+   +2  -2        turn game 2 on / off
+   +  -          turn every game on / off
+   Enter         go ahead with the ticked games      q   quit, change nothing
+
+ -All uses every game found without asking; -Pick asks even when -Path is
+ given. With no console to ask in, every game found is used, as -All does.
+
+ Discovery, not a hardcoded list: a hardcoded list is wrong the moment a copy
+ of the game exists that is not on it, and that failure has no symptom - the
+ installer reports success for the folders it knows about while the copy
+ actually being played keeps whatever it had.
 
  WHAT THIS TOUCHES
    <root>\js\plugins\GigaHack_*.js         copied in (new files, ours)
-   <root>\js\plugins.js                    26 entries appended between markers
+   <root>\js\plugins.js                    one entry per module, between markers
    <root>\js\plugins.js.gigahack-backup    the original, kept forever
 
  Nothing else is written, ever. -Uninstall restores the file byte for byte.
@@ -30,11 +43,13 @@ param(
     [string[]] $Path,
     [switch] $Uninstall,
     [switch] $Verify,
-    [switch] $DryRun
+    [switch] $DryRun,
+    [switch] $All,
+    [switch] $Pick
 )
 
 $ErrorActionPreference = 'Stop'
-$Version      = '2.2.1'
+$Version      = '2.3.0'
 $BeginMark    = "// >>> GigaHack $Version BEGIN - installed automatically; edit at your own risk"
 $AnyBegin     = '// >>> GigaHack'
 $EndMark      = '// <<< GigaHack END'
@@ -48,7 +63,7 @@ $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 # "the GigaHack release folder" from "the game the user dropped this script
 # into". It used to, and the consequence was worse than a wrong guess: on a
 # flat-layout game the installer adopted the GAME's own plugins folder as its
-# payload, backed up plugins.js — actually modifying the game — and only then
+# payload, backed up plugins.js - actually modifying the game - and only then
 # failed on the missing manifest, leaving a stray backup behind.
 #
 # manifest.json sitting next to js\plugins\GigaHack_Core.js is unambiguous.
@@ -89,14 +104,14 @@ if (-not $Payload) {
 
     # The specific mistake, named. Anyone who lands here has almost certainly
     # copied the installer INTO their game, which is the one place it must not
-    # be — the installer has to keep its own files to copy FROM.
+    # be - the installer has to keep its own files to copy FROM.
     $looksLikeGame = (Test-Path -LiteralPath (Join-Path $Here 'index.html')) -or
                      (Test-Path -LiteralPath (Join-Path $Here 'js\plugins.js')) -or
                      (Test-Path -LiteralPath (Join-Path $Here 'www\index.html'))
     if ($looksLikeGame) {
         Write-Host '  This folder looks like the GAME, not the GigaHack folder.'
         Write-Host '  The installer does not go inside the game. Leave it in the folder'
-        Write-Host '  you unzipped, and run it from there — it will find this game on its'
+        Write-Host '  you unzipped, and run it from there - it will find this game on its'
         Write-Host '  own, or you can point it straight at one:'
         Write-Host ''
         Write-Host "      .\gigahack-install.ps1 -Path `"$Here`""
@@ -112,7 +127,7 @@ if (-not $Payload) {
     Write-Host '        gigahack-install.bat'
     Write-Host '        gigahack-install.ps1'
     Write-Host ''
-    Write-Host '  If those are missing, the zip did not unpack fully — some tools extract'
+    Write-Host '  If those are missing, the zip did not unpack fully - some tools extract'
     Write-Host '  only the top-level files. Unzip it again with Windows Explorer or 7-Zip.'
     Write-Host ''
     exit 1
@@ -124,7 +139,7 @@ function Step ($m) { Write-Host "  $m" }
 function Bad  ($m) { Write-Host "  ! $m" -ForegroundColor Yellow }
 
 #-----------------------------------------------------------------------------
-# Module list — read from the manifest so the installer and the mod can never
+# Module list - read from the manifest so the installer and the mod can never
 # disagree about what a complete install is. Load order is significant, so a
 # missing manifest is a refusal, not a guess: alphabetical order would load
 # Boot before Core and nothing would work.
@@ -154,27 +169,201 @@ function Get-Engine ($dir) {
 }
 
 function Find-Games ($base) {
+    # The folder itself, the folders in it and the folders in those - "Games\
+    # Title\Title v1.2\" is how a game unpacked into a folder of its own
+    # usually looks - each also with a www\ deploy inside.
     $out = New-Object System.Collections.Generic.List[string]
-    $candidates = @($base)
+    $candidates = @($base, (Join-Path $base 'www'))
     Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue | ForEach-Object {
         $candidates += $_.FullName
         $candidates += (Join-Path $_.FullName 'www')
+        Get-ChildItem -LiteralPath $_.FullName -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            $candidates += $_.FullName
+            $candidates += (Join-Path $_.FullName 'www')
+        }
     }
-    $candidates += (Join-Path $base 'www')
     foreach ($c in $candidates) {
         if ((Test-Path -LiteralPath $c -PathType Container) -and (Test-GameRoot $c)) {
             $full = (Resolve-Path -LiteralPath $c).Path
             if (-not $out.Contains($full)) { $out.Add($full) }
         }
     }
-    return $out
+    # Sorted by path, ordinal: the same folders get the same numbers in the
+    # list on every machine, and in the shell installer, which sorts the same.
+    $out.Sort([System.StringComparer]::Ordinal)
+    return ,$out
+}
+
+#-----------------------------------------------------------------------------
+# Choosing the games
+#
+# Discovery finds every game under two folders, and that is rarely the same
+# thing as every game somebody wants a mod menu in. So the list is shown with
+# what each one is and what is in it, and the player ticks the ones they mean.
+# Same answers as the macOS/Linux installer. ASCII only in this file's strings:
+# Windows PowerShell 5.1 reads a BOM-less script as the ANSI code page.
+#-----------------------------------------------------------------------------
+function Get-Title ($dir) {
+    # The name a player knows the game by: gameTitle from data\System.json,
+    # else the folder - for a www\ deploy, the folder that holds www.
+    $sys = Join-Path $dir 'data\System.json'
+    try {
+        if (Test-Path -LiteralPath $sys) {
+            $t = (Get-Content -LiteralPath $sys -Raw -Encoding UTF8 | ConvertFrom-Json).gameTitle
+            if ($t) { return [string]$t }
+        }
+    } catch { }
+    $leaf = Split-Path -Leaf $dir
+    if ($leaf -eq 'www') { $leaf = Split-Path -Leaf (Split-Path -Parent $dir) }
+    return $leaf
+}
+
+function Get-InstalledVersion ($dir) {
+    # '' when GigaHack is not listed, '?' for a block with no version on it.
+    try {
+        $text = [string](Get-Content -LiteralPath (Join-Path $dir 'js\plugins.js') -Raw -Encoding UTF8)
+    } catch { return '' }
+    if (-not $text.Contains($AnyBegin)) { return '' }
+    $m = [regex]::Match($text, '// >>> GigaHack ([0-9][0-9A-Za-z.\-]*) BEGIN')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return '?'
+}
+
+# One line of an answer: Read-Host when a person is at the console; the raw
+# stream when input is redirected, where ReadLine answers $null at the end
+# instead of waiting for a key that will never come.
+function Read-Answer {
+    Write-Host -NoNewline '> '
+    if ([Console]::IsInputRedirected) { return [Console]::In.ReadLine() }
+    return (Read-Host)
+}
+
+# A path as typed - or as the console pastes a folder dragged into it, which
+# wraps a path with spaces in double quotes. Quotes are undone, and a leading
+# ~ is the user's home folder.
+function Get-CleanPath ($raw) {
+    $p = ([string]$raw).Trim()
+    if ($p.Length -ge 2 -and (($p.StartsWith('"') -and $p.EndsWith('"')) -or ($p.StartsWith("'") -and $p.EndsWith("'")))) {
+        $p = $p.Substring(1, $p.Length - 2)
+    }
+    if ($p -eq '~') { $p = $HOME }
+    elseif ($p.StartsWith('~\') -or $p.StartsWith('~/')) { $p = Join-Path $HOME $p.Substring(2) }
+    return $p
+}
+
+# Where the games are. Asked before which of them, so the installer can be
+# started from anywhere - a double-click in Downloads - and pointed at the game
+# instead of having to be unzipped next to it.
+function Read-GameFolder {
+    $near = New-Object System.Collections.Generic.List[string]
+    foreach ($b in @((Get-Location).Path, (Split-Path -Parent (Get-Location).Path))) {
+        if (-not $b) { continue }
+        foreach ($g in (Find-Games $b)) { if (-not $near.Contains($g)) { $near.Add($g) } }
+    }
+    while ($true) {
+        Say 'Where is the game? Type the path of its folder - or of a folder holding'
+        Say 'several games - or drag the folder into this window, then press Enter.'
+        if ($near.Count) { Say "Enter on its own: use the $($near.Count) game(s) found next to this installer." }
+        Say 'q: quit without changing anything.'
+        $raw = Read-Answer
+        if ($null -eq $raw) { Say ''; Say 'No answer - nothing was changed.'; exit 0 }
+        $p = Get-CleanPath $raw
+        if ($p -match '^(q|quit|exit)$') { Say 'Nothing was changed.'; exit 0 }
+        if ($p -eq '') {
+            if ($near.Count) { return ,$near }
+            Say '  No game was found next to this installer, so a folder is needed.'
+            Say ''
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $p -PathType Container)) {
+            Say "  There is no folder at: $p"
+            Say ''
+            continue
+        }
+        $full = (Resolve-Path -LiteralPath $p).Path
+        $found = New-Object System.Collections.Generic.List[string]
+        if (Test-GameRoot $full) { $found.Add($full) }
+        else { foreach ($g in (Find-Games $full)) { $found.Add($g) } }
+        if ($found.Count) { return ,$found }
+        Say "  No RPG Maker MV/MZ game in $p, or in the folders inside it."
+        Say '  A game folder holds index.html next to js\.'
+        Say ''
+    }
+}
+
+function Select-Games ($found) {
+    $mode = if ($Uninstall) {'uninstall'} elseif ($DryRun) {'dryrun'} else {'install'}
+    $verb = switch ($mode) { 'uninstall' {'remove GigaHack from'} 'dryrun' {'show what would change in'} default {'install into'} }
+    $games = @()
+    foreach ($r in $found) {
+        $eng = Get-Engine $r; $ver = Get-InstalledVersion $r
+        $can = $true; $on = $true; $note = ''
+        if ($eng -eq 'unknown') { $can = $false; $note = 'not an MV or MZ game (no rpg_core.js or rmmz_core.js)' }
+        elseif ($mode -eq 'uninstall') {
+            if (-not $ver) { $can = $false; $note = 'GigaHack is not installed here' }
+            else { $note = "GigaHack $ver installed" }
+        }
+        elseif (-not $ver)        { $note = 'not installed' }
+        elseif ($ver -eq $Version) { $on = $false; $note = "GigaHack $ver installed, up to date" }
+        else                      { $note = "GigaHack $ver installed - updates to $Version" }
+        if (-not $can) { $on = $false }
+        $games += [pscustomobject]@{ Root = $r; Engine = $eng; Title = (Get-Title $r); Note = $note; Can = $can; On = $on }
+    }
+
+    Say "Found $($games.Count) RPG Maker game(s):"
+    while ($true) {
+        Say ''
+        for ($i = 0; $i -lt $games.Count; $i++) {
+            $g = $games[$i]
+            $box = if (-not $g.Can) {'[-]'} elseif ($g.On) {'[x]'} else {'[ ]'}
+            Say ('  {0} {1,2}  {2}  [{3}]  {4}' -f $box, ($i + 1), $g.Title, $g.Engine, $g.Note)
+            Say ('            ' + $g.Root)
+        }
+        Say ''
+        Say 'Type numbers to tick or untick games (2, 1 3, 2-4), +2 / -2 to turn one'
+        Say 'on / off, + / - for all of them.'
+        Say "Enter: $verb the ticked games.   q: quit without changing anything."
+        $ans = Read-Answer
+        if ($null -eq $ans) { Say ''; Say 'No answer - nothing was changed.'; exit 0 }
+        $ans = ($ans -replace '[,\t]', ' ').Trim()
+        if ($ans -eq '') { break }
+        if ($ans -match '^(q|quit|exit)$') { Say 'Nothing was changed.'; exit 0 }
+
+        $unknown = @(); $locked = @()
+        foreach ($tok in ($ans -split '\s+')) {
+            if ($tok -match '^(\+|a|all|\*)$') { foreach ($g in $games) { if ($g.Can) { $g.On = $true } };  continue }
+            if ($tok -match '^(-|n|none)$')    { foreach ($g in $games) { if ($g.Can) { $g.On = $false } }; continue }
+            $op = 'toggle'; $t = $tok
+            if ($t.StartsWith('+'))     { $op = 'on';  $t = $t.Substring(1) }
+            elseif ($t.StartsWith('-')) { $op = 'off'; $t = $t.Substring(1) }
+            $m = [regex]::Match($t, '^(\d+)(?:-(\d+))?$')
+            if (-not $m.Success) { $unknown += $tok; continue }
+            $lo = [int]$m.Groups[1].Value
+            $hi = if ($m.Groups[2].Success) { [int]$m.Groups[2].Value } else { $lo }
+            if ($lo -gt $hi) { $x = $lo; $lo = $hi; $hi = $x }
+            if ($lo -lt 1 -or $hi -gt $games.Count) { $unknown += $tok; continue }
+            for ($j = $lo; $j -le $hi; $j++) {
+                $g = $games[$j - 1]
+                if (-not $g.Can) { $locked += $j; continue }
+                $g.On = switch ($op) { 'on' {$true} 'off' {$false} default {-not $g.On} }
+            }
+        }
+        if ($unknown.Count) { Say ('  not understood: ' + ($unknown -join ' ')) }
+        if ($locked.Count)  { Say ('  cannot be ticked: ' + ($locked -join ' ') + ' - the reason is beside it') }
+    }
+
+    $picked = New-Object System.Collections.Generic.List[string]
+    foreach ($g in $games) { if ($g.On) { $picked.Add($g.Root) } }
+    if (-not $picked.Count) { Say 'No game ticked - nothing was changed.'; exit 0 }
+    Say ''
+    return ,$picked
 }
 
 #-----------------------------------------------------------------------------
 # plugins.js surgery
 #
 # The file is `var $plugins = [ {...}, {...} ];`. It is not parsed as
-# JavaScript — a game may have reformatted or minified it, and a parser that
+# JavaScript - a game may have reformatted or minified it, and a parser that
 # is wrong about one game is worse than no parser. Instead: strip any previous
 # GigaHack block, find the LAST ']' (which closes the array on every real
 # plugins.js whatever the formatting), look at the last significant character
@@ -427,8 +616,18 @@ function Invoke-Uninstall ($root) {
 Say "GigaHack $Version installer"
 Say ''
 
+# Ask where the games are - and then which of them - when nobody named a
+# folder and there is someone to ask: a console, or -Pick. Verify changes
+# nothing, so it never asks; -Path is an answer already; and with no console a
+# script keeps the old behaviour of using every game found next to the
+# installer, said rather than silent.
+$interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
+$Ask = (-not $Path) -and (-not $Verify) -and (-not $All) -and ($Pick -or $interactive)
+
 $roots = New-Object System.Collections.Generic.List[string]
-if ($Path) {
+if ($Ask) {
+    $roots = Read-GameFolder
+} elseif ($Path) {
     foreach ($p in $Path) {
         if (-not (Test-Path -LiteralPath $p -PathType Container)) { Bad "$p does not exist."; $script:Skipped++; continue }
         if (Test-GameRoot $p) { $roots.Add((Resolve-Path -LiteralPath $p).Path) }
@@ -458,6 +657,15 @@ if (-not $roots.Count) {
     Say ''
     Say 'The game folder is the one holding index.html next to js\.'
     exit 1
+}
+
+# Which of the games - see $Ask above; -Pick also asks over -Path folders.
+if ($Ask -or ($Pick -and -not $Verify -and -not $All)) {
+    $roots = Select-Games $roots
+} elseif (-not $Path -and -not $Verify -and -not $All) {
+    Say "Found $($roots.Count) game(s). No console to ask in, so all of them are used -"
+    Say 'pass -Path, or -Pick, to choose.'
+    Say ''
 }
 
 foreach ($root in $roots) {

@@ -394,10 +394,16 @@ Nothing is broken. These are the honest gaps.
    uninstall, and the copied-into-a-game refusal — wherever a PowerShell
    exists, and says so loudly where none does. But `gigahack-install.bat`
    launches `powershell`, which on Windows is **5.1**, and the suite here runs
-   7.4. The constructs used are 5.1-safe by review, not by execution. Running
-   it once on a real Windows box would close that gap.
+   7.7 (installed on the maintainer's Mac with Homebrew in 2.3.0, so the PS
+   checks no longer skip there). The script is pure ASCII — a check enforces
+   it — so 5.1's ANSI reading of a BOM-less file cannot break it; the rest is
+   5.1-safe by review, not by execution. A run on a real Windows box would
+   close that gap.
 
-2. **Neither game has actually been LAUNCHED with the mod installed.** The
+2. **Launched by the maintainer since (2026-11-29): "works great".** What
+   follows is the state before that, kept for what it says about where to look
+   first if a real launch ever disagrees with the harness.
+   **Neither game had actually been LAUNCHED with the mod installed.** The
    offline verification is current as of 2.2.0 and clean on both: A New Dawn
    (MV 1.6.1, 76 plugin entries) reports 36/36 modules and 98/101 hooks, Star
    Knightess Aura (MZ 1.9.0, 178 entries) 36/36 and 95/97, every skip named,

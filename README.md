@@ -26,10 +26,26 @@ Three entry points, one per platform. Each does the same thing.
 | Windows | `install/gigahack-install.bat` (double-click) |
 | Linux | `install/gigahack-install.sh` |
 
-With no arguments the installer looks for RPG Maker games in the current
-folder and its parent, including `www/` web-deploy layouts and macOS
-`.app/Contents/Resources/app.nw` bundles, and offers what it finds. Pass a
-path to skip discovery. A folder counts as a game when it holds `index.html`,
+With no arguments the installer asks where the games are: type the path of a
+game's folder, or of a folder holding several, or drag the folder into the
+window. Enter on its own uses the games found next to the installer. It
+searches two levels down, including `www/` web-deploy layouts and macOS
+`.app/Contents/Resources/app.nw` bundles, then lists each game with its title,
+engine and what GigaHack version is in it, and you tick the ones to install
+into:
+
+```
+  [x]  1  Starscribed  [MV]  not installed
+  [ ]  2  Haven: Secret of Caledria  [MZ]  GigaHack 2.3.0 installed, up to date
+  [-]  3  Broken  [unknown]  not an MV or MZ game (no rpg_core.js or rmmz_core.js)
+
+> 2        tick or untick (1 3, 2-4 work too);  +2 / -2 on / off;  + / - all
+>          Enter: install into the ticked games;  q: quit, nothing changed
+```
+
+`--uninstall` asks the same way. Pass a path to skip the questions, or `--all`
+(`-All` on Windows) to use every game found without asking; with no terminal to
+ask in, every game found is used. A folder counts as a game when it holds `index.html`,
 `js/plugins.js` and `js/plugins/` together, and the engine is read from which
 core file is present (`js/rpg_core.js` for MV, `js/rmmz_core.js` for MZ).
 
@@ -296,7 +312,7 @@ npm run test:all           # lint plus all three
 ```
 
 ```sh
-./test-installers.sh       # 133 installer checks
+./test-installers.sh       # 176 installer checks
 ```
 
 Exit code is the contract: 0 clean, 1 any failure. The three engine runs share
